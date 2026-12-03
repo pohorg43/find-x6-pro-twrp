@@ -12,6 +12,21 @@ on:
         description: "Parallel build jobs (0 = auto nproc)"
         required: false
         default: "0"
+      build_v2:
+        description: "Also repack and verify standalone Header v2 recovery image"
+        required: false
+        type: boolean
+        default: true
+      v2_blobs_repo:
+        description: "GitHub repository (owner/name) with firmware blobs for Header v2"
+        required: false
+        type: string
+        default: "pohorg43/find-x6-pro-blobs"
+      v2_blobs_ref:
+        description: "Orphan branch / ref in v2_blobs_repo (e.g. cos16.0.1.300)"
+        required: false
+        type: string
+        default: "cos16.0.1.300"
 
 jobs:
   twrp-ci:
@@ -27,6 +42,7 @@ jobs:
       - name: Load specifications
         run: |
           source ci/twrp-spec.env
+          source ci/v2-spec.env
           echo "REF_TREE_SM8550=$REF_TREE_SM8550" >> "$GITHUB_ENV"
           echo "REF_TREE_SM8550_SHA=$REF_TREE_SM8550_SHA" >> "$GITHUB_ENV"
           echo "REF_MANIFEST_A16=$REF_MANIFEST_A16" >> "$GITHUB_ENV"
@@ -34,6 +50,10 @@ jobs:
           echo "DEVICE_CODENAME=$DEVICE_CODENAME" >> "$GITHUB_ENV"
           echo "PLATFORM=$PLATFORM" >> "$GITHUB_ENV"
           echo "BOARD_NAME=$BOARD_NAME" >> "$GITHUB_ENV"
+          RESOLVED_V2_REPO="${{ inputs.v2_blobs_repo }}"
+          RESOLVED_V2_REF="${{ inputs.v2_blobs_ref }}"
+          echo "V2_BLOBS_REPO=${RESOLVED_V2_REPO:-$V2_BLOBS_REPO}" >> "$GITHUB_ENV"
+          echo "V2_BLOBS_REF=${RESOLVED_V2_REF:-$V2_BLOBS_REF}" >> "$GITHUB_ENV"
 
       # ==========================================
       # FAST DRY RUN (dry_run == true)
@@ -59,6 +79,15 @@ jobs:
         run: |
           bash scripts/ci/validate-device.sh device/oplus/sm8550
 
+      - name: Dry Run - Validate Header v2 Scripts & Offline Self-Test
+        if: ${{ inputs.dry_run && inputs.build_v2 }}
+        run: |
+          source ci/v2-spec.env
+          [ -n "$V2_BLOBS_REPO" ] && [ -n "$V2_BLOBS_REF" ]
+          python3 -m py_compile scripts/ci/repack-v2.py
+          bash -n scripts/ci/verify-image-v2.sh
+          python3 scripts/ci/repack-v2.py --self-test
+
       - name: Dry Run - Summary
         if: ${{ inputs.dry_run }}
         run: |
@@ -70,6 +99,7 @@ jobs:
           echo "- Battery + SMCInvoke + Synaptics TCM2 minimal module chain (45 .ko) verified"
           echo "- Step D VINTF (hwservicemanager + boot@1.2 + health@2.1 + gatekeeper@1.0 + qseecom@1.0 + KeyMint V2 AIDL), Boot HAL 1.2 libs, clear-bcb + override-spl PID loop, twrp.flags (A/B + backup-only EFS), no my_colorospro, TW_NO_FLASH_CURRENT_TWRP, and ELF closure verified"
           echo "- Clean header config: PLATFORM_VERSION=13 / PLATFORM_SECURITY_PATCH=2025-11-01"
+          echo "- Standalone Header v2: build_v2=${{ inputs.build_v2 }} (blobs=$V2_BLOBS_REPO@$V2_BLOBS_REF, offline self-test verified)"
           echo "- Remote manifest reachable: $REF_MANIFEST_A16 ($REF_MANIFEST_BRANCH)"
           echo "=================================================="
 
@@ -86,7 +116,7 @@ jobs:
         run: |
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends repo git-lfs lz4 libncurses6 bc bison flex libssl-dev ccache
+          sudo apt-get install -y --no-install-recommends repo git-lfs lz4 device-tree-compiler libncurses6 bc bison flex libssl-dev ccache
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
@@ -267,12 +297,42 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/ci/validate-device.sh" device/oplus/sm8550 --ramdisk-root out/target/product/sm8550/recovery/root
           bash "$GITHUB_WORKSPACE/scripts/ci/verify-image.sh" out/target/product/sm8550/recovery.img
 
-      - name: Full Build - Upload Artifact
+      - name: Full Build - Upload Artifact (Header v4)
         if: ${{ !inputs.dry_run }}
         uses: actions/upload-artifact@v4
         with:
           name: twrp-pgem10-recovery
           path: /home/runner/twrp_src/out/target/product/sm8550/recovery.img
+          if-no-files-found: error
+
+      - name: Full Build - Fetch Blobs & Repack Standalone Header v2
+        if: ${{ !inputs.dry_run && inputs.build_v2 }}
+        env:
+          V2_BLOBS_TOKEN: ${{ secrets.V2_BLOBS_TOKEN }}
+        run: |
+          BLOBS_DIR="${{ runner.temp }}/v2-blobs"
+          V2_OUT="${{ runner.temp }}/recovery-v2-${V2_BLOBS_REF}.img"
+          rm -rf "$BLOBS_DIR"
+          if [ -n "${V2_BLOBS_TOKEN:-}" ]; then
+            git clone --depth=1 --single-branch --branch "$V2_BLOBS_REF" \
+              "https://x-access-token:${V2_BLOBS_TOKEN}@github.com/${V2_BLOBS_REPO}.git" "$BLOBS_DIR"
+          else
+            git clone --depth=1 --single-branch --branch "$V2_BLOBS_REF" \
+              "https://github.com/${V2_BLOBS_REPO}.git" "$BLOBS_DIR"
+          fi
+          python3 "$GITHUB_WORKSPACE/scripts/ci/repack-v2.py" \
+            --v4-recovery /home/runner/twrp_src/out/target/product/sm8550/recovery.img \
+            --blobs-dir "$BLOBS_DIR" \
+            -o "$V2_OUT"
+          CMDLINE_SZ=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["kernel"].get("cmdline_size", 2048))' "$BLOBS_DIR/manifest.json")
+          bash "$GITHUB_WORKSPACE/scripts/ci/verify-image-v2.sh" "$V2_OUT" "$CMDLINE_SZ"
+
+      - name: Full Build - Upload Artifact (Standalone Header v2)
+        if: ${{ !inputs.dry_run && inputs.build_v2 }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: twrp-pgem10-recovery-v2-${{ env.V2_BLOBS_REF }}
+          path: ${{ runner.temp }}/recovery-v2-${{ env.V2_BLOBS_REF }}.img
           if-no-files-found: error
 
       - name: Full Build - Upload Build Logs
