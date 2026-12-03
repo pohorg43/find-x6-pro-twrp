@@ -862,9 +862,38 @@ patch_file("bootable/recovery/gui2/pages/advanced_page.cpp", [
     ),
 ])
 
+patch_file("bootable/recovery/gui2/pages/file_actions_page.h", [
+    (
+        "add can_run and run_target fields to file_actions_page_options",
+        "  // tw_include_nano: files get \"Edit with nano\".\n  bool can_edit = false;\n  const void* edit_target = nullptr;\n",
+        dedent("""\
+          // .sh scripts get "Run with bash" in the terminal.
+          bool can_run = false;
+          const void* run_target = nullptr;
+          // tw_include_nano: files get "Edit with nano".
+          bool can_edit = false;
+          const void* edit_target = nullptr;
+        """),
+    ),
+])
+
+patch_file("bootable/recovery/gui2/pages/file_actions_page.cpp", [
+    (
+        "render Run with bash card alongside Edit with nano",
+        "  if (options.flash_callback || options.can_edit || options.is_folder) {\n    auto* open = group(strings.fm_open_with);\n    if (options.flash_callback) card(open, strings.fm_flash, nullptr, options.flash_callback);\n    if (options.can_edit) card(open, strings.fm_edit, options.edit_target, options.callback);\n",
+        dedent("""\
+          if (options.flash_callback || options.can_run || options.can_edit || options.is_folder) {
+            auto* open = group(strings.fm_open_with);
+            if (options.flash_callback) card(open, strings.fm_flash, nullptr, options.flash_callback);
+            if (options.can_run) card(open, strings.fm_run, options.run_target, options.callback);
+            if (options.can_edit) card(open, strings.fm_edit, options.edit_target, options.callback);
+        """),
+    ),
+])
+
 patch_file("bootable/recovery/gui2/i18n/i18n.h", [
     (
-        "add i18n keys for flashlight and modules",
+        "add i18n keys for flashlight, modules, and fm_run",
         "  const char* zip_err;\n  const char* zip_wipe_cache;\n};\n",
         dedent("""\
           const char* zip_err;
@@ -887,6 +916,7 @@ patch_file("bootable/recovery/gui2/i18n/i18n.h", [
           const char* modules_delete_confirm_body;
           const char* modules_delete_confirm_action;
           const char* modules_action_error;
+          const char* fm_run;
         };
         """),
     ),
@@ -912,6 +942,7 @@ i18n_translations = {
         "Permanently delete module \"%s\" from /data/adb/modules?",
         "Delete",
         "Module operation failed",
+        "Run with bash",
     ],
     "bootable/recovery/gui2/i18n/zh_cn.cpp": [
         "手电筒",
@@ -932,6 +963,7 @@ i18n_translations = {
         "确定要从 /data/adb/modules 永久删除模块“%s”吗？",
         "删除",
         "模块操作失败",
+        "使用 bash 运行",
     ],
     "bootable/recovery/gui2/i18n/zh_tw.cpp": [
         "手電筒",
@@ -952,6 +984,7 @@ i18n_translations = {
         "確定要從 /data/adb/modules 永久刪除模組「%s」嗎？",
         "刪除",
         "模組操作失敗",
+        "使用 bash 執行",
     ],
     "bootable/recovery/gui2/i18n/ru.cpp": [
         "Фонарик",
@@ -972,6 +1005,7 @@ i18n_translations = {
         "Удалить модуль «%s» из /data/adb/modules безвозвратно?",
         "Удалить",
         "Ошибка операции с модулем",
+        "Выполнить (bash)",
     ],
 }
 for path_str, items in i18n_translations.items():
@@ -1276,6 +1310,76 @@ patch_file("bootable/recovery/gui2/gui2.cpp", [
         "route FLASHLIGHT and MODULES in build_page",
         "    case page_kind::EXPORT_LOG:\n      show_export_log_page(request.transition);\n      return;\n",
         "    case page_kind::EXPORT_LOG:\n      show_export_log_page(request.transition);\n      return;\n    case page_kind::FLASHLIGHT:\n      show_flashlight_page(request.transition);\n      return;\n    case page_kind::MODULES:\n      show_modules_page(request.transition);\n      return;\n",
+    ),
+    (
+        "add file_action::RUN and shell script helpers",
+        "enum class file_action {\n  EDIT,\n  OPEN_TERMINAL,\n",
+        dedent("""\
+        static bool is_shell_script_name(const std::string& name) {
+          if (name.size() <= 3) return false;
+          const size_t n = name.size();
+          return name[n - 3] == '.' &&
+                 std::tolower(static_cast<unsigned char>(name[n - 2])) == 's' &&
+                 std::tolower(static_cast<unsigned char>(name[n - 1])) == 'h';
+        }
+
+        static std::string shell_single_quote(const std::string& text) {
+          std::string out = "'";
+          for (const char c : text) {
+            if (c == '\\'')
+              out += "'\\\\''";
+            else
+              out.push_back(c);
+          }
+          out.push_back('\\'');
+          return out;
+        }
+
+        enum class file_action {
+          RUN,
+          EDIT,
+          OPEN_TERMINAL,
+        """),
+    ),
+    (
+        "add file_action_run constant",
+        "static constexpr file_action file_action_edit = file_action::EDIT;\n",
+        "static constexpr file_action file_action_run = file_action::RUN;\nstatic constexpr file_action file_action_edit = file_action::EDIT;\n",
+    ),
+    (
+        "handle file_action::RUN in file_action_event_cb",
+        "    case file_action::EDIT:\n      // editfile: nano \"<file>\" typed into the terminal.\n      if (terminal == nullptr || !terminal->start()) return;\n      terminal->send_line(\"nano \\\"\" + target + \"\\\"\");\n      page_state.console_tab = 1;\n      navigate_to(page_kind::CONSOLE);\n      return;\n",
+        dedent("""\
+            case file_action::RUN:
+              if (terminal == nullptr || !terminal->start()) return;
+              if (!terminal->foreground_job()) {
+                const std::string dir = parent_path(target);
+                terminal->send_line("cd " + shell_single_quote(dir) +
+                                    " && /system/bin/bash " + shell_single_quote(target));
+              }
+              page_state.console_tab = 1;
+              navigate_to(page_kind::CONSOLE);
+              return;
+            case file_action::EDIT:
+              // editfile: nano "<file>" typed into the terminal.
+              if (terminal == nullptr || !terminal->start()) return;
+              terminal->send_line("nano \\"" + target + "\\"");
+              page_state.console_tab = 1;
+              navigate_to(page_kind::CONSOLE);
+              return;
+        """),
+    ),
+    (
+        "wire can_run and run_target in show_file_actions_page",
+        "  options.can_edit = !options.is_folder && settings != nullptr &&\n      settings->get_int(\"tw_include_nano\", 0) != 0;\n  options.edit_target = &file_action_edit;\n",
+        dedent("""\
+          options.can_run = !options.is_folder && is_shell_script_name(name) &&
+                            access("/system/bin/bash", X_OK) == 0;
+          options.run_target = &file_action_run;
+          options.can_edit = !options.is_folder && settings != nullptr &&
+              settings->get_int("tw_include_nano", 0) != 0;
+          options.edit_target = &file_action_edit;
+        """),
     ),
     (
         "disable flashlight on gui2 shutdown",

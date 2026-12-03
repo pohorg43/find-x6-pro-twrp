@@ -488,6 +488,13 @@ required_in_patcher = [
     ("modules root path", "/data/adb/modules"),
     ("page_id::FLASHLIGHT", "page_kind::FLASHLIGHT"),
     ("page_id::MODULES", "page_kind::MODULES"),
+    ("file_actions_page.h", "bootable/recovery/gui2/pages/file_actions_page.h"),
+    ("file_actions_page.cpp", "bootable/recovery/gui2/pages/file_actions_page.cpp"),
+    ("i18n fm_run", "const char* fm_run;"),
+    ("file_action::RUN", "case file_action::RUN:"),
+    ("is_shell_script_name", "is_shell_script_name"),
+    ("shell_single_quote", "shell_single_quote"),
+    ("bash X_OK check", 'access("/system/bin/bash", X_OK) == 0'),
 ]
 for label, needle in required_in_patcher:
     if needle not in src:
@@ -587,8 +594,9 @@ if [ -n "$RAMDISK_ROOT" ]; then
     [ -f "$PROP_DEF" ] || PROP_DEF="$RAMDISK_ROOT/default.prop"
     grep -qE "^\s*ro\.fastbootd\.available\s*=\s*true\b" "$PROP_DEF" || { echo "ERROR: ro.fastbootd.available=true missing in $PROP_DEF!" >&2; exit 1; }
     [ -x "$RAMDISK_ROOT/system/bin/sqlite3" ] || { echo "ERROR: system/bin/sqlite3 missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -x "$RAMDISK_ROOT/system/bin/bash" ] || { echo "ERROR: system/bin/bash missing or not executable in ramdisk!" >&2; exit 1; }
     [ ! -e "$RAMDISK_ROOT/system/lib64/hw/android.hardware.fastboot@1.1-impl-mock.so" ] || { echo "ERROR: unused android.hardware.fastboot@1.1-impl-mock.so still present in ramdisk!" >&2; exit 1; }
-    echo "✓ Post-build ramdisk verified (single keystore2.rc disabled/no critical, boot@1.2 service + VINTF, Step D/E2 twrp.flags/clear-bcb/usb.rc/override-spl/ueventd, ro.fastbootd.available=true, sqlite3, no impl-mock)"
+    echo "✓ Post-build ramdisk verified (single keystore2.rc disabled/no critical, boot@1.2 service + VINTF, Step D/E2 twrp.flags/clear-bcb/usb.rc/override-spl/ueventd, ro.fastbootd.available=true, sqlite3, bash, no impl-mock)"
 fi
 
 # 8. ELF DT_NEEDED closure check
@@ -656,6 +664,7 @@ if strict:
         os.path.join(root, "system/lib64/libgui2.so"),
         os.path.join(root, "system/bin/fastbootd"),
         os.path.join(root, "system/bin/sqlite3"),
+        os.path.join(root, "system/bin/bash"),
     ])
 
 aosp_system_libs = {
