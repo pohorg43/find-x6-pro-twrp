@@ -1355,7 +1355,8 @@ patch_file("bootable/recovery/gui2/gui2.cpp", [
               if (!terminal->foreground_job()) {
                 const std::string dir = parent_path(target);
                 terminal->send_line("cd " + shell_single_quote(dir) +
-                                    " && /system/bin/bash " + shell_single_quote(target));
+                                    " && /system/bin/bash " + shell_single_quote(target) +
+                                    "; printf '[exit %d]\\\\n' $?");
               }
               page_state.console_tab = 1;
               navigate_to(page_kind::CONSOLE);
@@ -1410,5 +1411,31 @@ patch_file("bootable/recovery/recovery_utils/battery_utils.cpp", [
         "log AIDL health fallback once",
         "  if (health == nullptr) {\n    LOG(INFO) << \"Unable to get AIDL health service, trying HIDL...\";\n",
         "  if (health == nullptr) {\n    static bool logged_aidl_unavailable = false;\n    if (!logged_aidl_unavailable) {\n      LOG(INFO) << \"Unable to get AIDL health service, trying HIDL...\";\n      logged_aidl_unavailable = true;\n    }\n",
+    ),
+])
+
+# 7. Fix bionic getcwd(d, sizeof(d)) pointer-size bug in external/bash (LineageOS lineage-23.2)
+patch_file("external/bash/builtins/common.c", [
+    (
+        "fix bionic getcwd pointer size bug",
+        "#if defined (__BIONIC__)\n"
+        "      /**\n"
+        "       * This is a really lame work around to try to stop bash from flipping\n"
+        "       * out if PWD isn't defined when starting it up on bionic\n"
+        "       */\n"
+        "      char *d = (char *)malloc(sizeof(char) * PATH_MAX);\n"
+        "      the_current_working_directory = getcwd (d, sizeof(d));\n"
+        "      if (the_current_working_directory)\n"
+        "        the_current_working_directory = d;\n"
+        "      else\n"
+        "        FREE (d);\n"
+        "#else\n"
+        "# if defined (GETCWD_BROKEN)\n"
+        "      the_current_working_directory = getcwd (0, PATH_MAX);\n"
+        "# else\n"
+        "      the_current_working_directory = getcwd (0, 0);\n"
+        "# endif\n"
+        "#endif\n",
+        "      the_current_working_directory = getcwd (0, PATH_MAX);\n",
     ),
 ])

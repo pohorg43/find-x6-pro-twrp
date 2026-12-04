@@ -495,6 +495,9 @@ required_in_patcher = [
     ("is_shell_script_name", "is_shell_script_name"),
     ("shell_single_quote", "shell_single_quote"),
     ("bash X_OK check", 'access("/system/bin/bash", X_OK) == 0'),
+    ("run exit status print", "printf '[exit %d]"),
+    ("bash getcwd fix", "external/bash/builtins/common.c"),
+    ("bash getcwd PATH_MAX", "the_current_working_directory = getcwd (0, PATH_MAX);"),
 ]
 for label, needle in required_in_patcher:
     if needle not in src:
