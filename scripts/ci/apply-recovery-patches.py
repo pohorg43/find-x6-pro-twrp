@@ -1503,12 +1503,35 @@ patch_file("bootable/recovery/gui2/backend/twrp_wifi_backend.cpp", [
         "wait for supplicant socket and retry scan in run_scan",
         "void twrp_wifi_backend::run_scan() {\n"
         "  note(\"Scanning for networks...\\n\");\n\n"
-        "  const std::string reply = wpa(\"scan\");\n",
+        "  const std::string reply = wpa(\"scan\");\n"
+        "  if (reply.find(\"OK\") == std::string::npos && reply.find(\"FAIL-BUSY\") == std::string::npos) {\n"
+        "    note(\"Could not start a scan: %s\", reply.c_str());\n"
+        "    finish(false);\n"
+        "    return;\n"
+        "  }\n"
+        "  if (reply.find(\"FAIL-BUSY\") != std::string::npos)\n"
+        "    note(\"A scan was already running; waiting for its results\\n\");\n\n"
+        "  std::vector<std::string> lines;\n"
+        "  constexpr int kTimeoutMs = 10000;\n"
+        "  constexpr int kIntervalMs = 500;\n"
+        "  for (int elapsed = 0; elapsed <= kTimeoutMs; elapsed += kIntervalMs) {\n"
+        "    lines.clear();\n"
+        "    std::istringstream results(wpa(\"scan_results\"));\n"
+        "    std::string line;\n"
+        "    while (std::getline(results, line)) {\n"
+        "      line = trimmed(line);\n"
+        "      if (!line.empty()) lines.push_back(line);\n"
+        "    }\n"
+        "    if (lines.size() > 1) break;\n"
+        "    usleep(kIntervalMs * 1000);\n"
+        "  }\n",
         dedent("""\
         void twrp_wifi_backend::run_scan() {
           note("Scanning for networks...\\n");
+          bool cold_start = false;
           const std::string sock = std::string(kControlDir) + "/" + kInterface;
           if (access(sock.c_str(), F_OK) != 0 && service_running()) {
+            cold_start = true;
             note("Waiting for WLAN driver and supplicant...\\n");
             if (!wait_for_supplicant_socket(25000)) {
               note("WLAN supplicant did not start in time\\n");
@@ -1516,14 +1539,46 @@ patch_file("bootable/recovery/gui2/backend/twrp_wifi_backend.cpp", [
               return;
             }
             note("WLAN supplicant ready\\n");
+            // Let kiwi_v2 finish initial regulatory/channel setup before first scan.
+            sleep(1);
           }
 
-          std::string reply;
-          for (int attempt = 0; attempt < 4; ++attempt) {
-            reply = wpa("scan");
-            if (reply.find("OK") != std::string::npos || reply.find("FAIL-BUSY") != std::string::npos)
-              break;
-            usleep(500 * 1000);
+          std::vector<std::string> lines;
+          constexpr int kIntervalMs = 500;
+          const int max_passes = cold_start ? 2 : 1;
+          for (int pass = 0; pass < max_passes; ++pass) {
+            if (pass > 0) {
+              note("No networks yet; retrying scan...\\n");
+              sleep(1);
+            }
+            std::string reply;
+            for (int attempt = 0; attempt < 4; ++attempt) {
+              reply = wpa("scan");
+              if (reply.find("OK") != std::string::npos || reply.find("FAIL-BUSY") != std::string::npos)
+                break;
+              usleep(500 * 1000);
+            }
+            if (reply.find("OK") == std::string::npos && reply.find("FAIL-BUSY") == std::string::npos) {
+              note("Could not start a scan: %s", reply.c_str());
+              finish(false);
+              return;
+            }
+            if (reply.find("FAIL-BUSY") != std::string::npos)
+              note("A scan was already running; waiting for its results\\n");
+
+            const int timeout_ms = (pass == 0 && cold_start) ? 6000 : 10000;
+            for (int elapsed = 0; elapsed <= timeout_ms; elapsed += kIntervalMs) {
+              lines.clear();
+              std::istringstream results(wpa("scan_results"));
+              std::string line;
+              while (std::getline(results, line)) {
+                line = trimmed(line);
+                if (!line.empty()) lines.push_back(line);
+              }
+              if (lines.size() > 1) break;
+              usleep(kIntervalMs * 1000);
+            }
+            if (lines.size() > 1) break;
           }
         """),
     ),

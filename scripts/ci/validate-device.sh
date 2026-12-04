@@ -105,6 +105,7 @@ grep -q '\^kiwi_v2 ' "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { e
 grep -q "ping_group_range" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing ping_group_range!" >&2; exit 1; }
 grep -q "service wpa_supplicant /system/bin/sh /system/bin/start-wifi.sh" "$TARGET_DIR/recovery/root/system/etc/init/wpa_supplicant.rc" || { echo "ERROR: wpa_supplicant.rc service line mismatch!" >&2; exit 1; }
 grep -q "ping_group_range" "$TARGET_DIR/recovery/root/system/etc/init/wpa_supplicant.rc" || { echo "ERROR: wpa_supplicant.rc missing ping_group_range!" >&2; exit 1; }
+grep -q "service.adb.tcp.port 5555" "$TARGET_DIR/recovery/root/system/etc/init/wpa_supplicant.rc" || { echo "ERROR: wpa_supplicant.rc missing Wireless ADB service.adb.tcp.port 5555!" >&2; exit 1; }
 echo "✓ Core + Step C structure (clear-bcb.sh, override-spl.sh +0755, VINTF, 6 .rc) validated"
 
 validate_vintf_keymint_fragments() {
@@ -528,6 +529,7 @@ required_in_patcher = [
     ("gui2 wifi auto-scan on enable", "svc_running && wifi_running_job == wifi_job::NONE && wifi->start_scan()"),
     ("wifi backend wait_for_supplicant_socket", "bootable/recovery/gui2/backend/twrp_wifi_backend.cpp"),
     ("wifi backend socket helper", "wait_for_supplicant_socket(25000)"),
+    ("wifi backend cold-start scan retry", "No networks yet; retrying scan..."),
 ]
 for label, needle in required_in_patcher:
     if needle not in src:
