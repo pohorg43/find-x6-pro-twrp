@@ -46,8 +46,7 @@ bash scripts/ci/verify-image-v2.sh recovery-v2-custom.img
 > **No bootloader `fastboot` on PGEM10:** OPPO removed classic bootloader `fastboot` on this device (only userspace `fastbootd` inside recovery and EDL 9008 exist).
 - **Always back up your stock `recovery` partition first** and make sure you have a working **EDL 9008** recovery path before flashing a standalone Header v2 build.
 - Do not flash a standalone Header v2 image built for a different ColorOS / kernel KMI version without repacking it via BYOB.
-- For a safe first-time test without persisting a boot loop in `misc`, use a one-shot reboot into recovery (`reboot recovery` / `LINUX_REBOOT_CMD_RESTART2` with `"recovery"`).
-
+- 
 ## Removed for Safety
 - Hidden in the UI to protect against accidental soft-bricks: **Disable AVB 2.0**, **Install Kernel**, **Fix Contexts**, and **Flash Current YARP**.
 
