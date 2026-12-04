@@ -1,0 +1,9 @@
+cc_binary {
+    name: "set_default_gw",
+    recovery: true,
+    srcs: ["set_default_gw.c"],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}

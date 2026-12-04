@@ -1,0 +1,29 @@
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 15964ea..a32fa61 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -196,6 +196,7 @@ TW_EXCLUDE_APEX                 := true
+ TW_EXCLUDE_DEFAULT_USB_INIT     := true
+ TW_EXTRA_LANGUAGES              := true
+ TW_INCLUDE_FASTBOOTD            := true
++TW_INCLUDE_WIFI                 := true
+ TW_INCLUDE_RESETPROP            := true
+ TW_INCLUDE_REPACKTOOLS          := true
+ TW_NO_FLASH_CURRENT_TWRP        := true
+diff --git a/device.mk b/device.mk
+index 8751746..61e1ebe 100644
+--- a/device.mk
++++ b/device.mk
+@@ -71,6 +71,12 @@ PRODUCT_PACKAGES += fastbootd
+ # sqlite3 CLI
+ PRODUCT_PACKAGES += sqlite3
+ 
++# Wi-Fi (WCN7850 / kiwi_v2)
++PRODUCT_PACKAGES += \
++    wpa_supplicant_recovery \
++    wpa_cli_recovery \
++    set_default_gw
++
+ 
+ # qcom decryption
+ PRODUCT_PACKAGES += \

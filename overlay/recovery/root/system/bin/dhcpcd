@@ -1,0 +1,34 @@
+#!/system/bin/sh
+# Minimal dhcpcd compatibility wrapper over toybox dhcp for YARP twrp_wifi_backend.
+# Invoked as: dhcpcd <iface>
+
+IFACE="${1:-wlan0}"
+PIDFILE="/tmp/wifi/dhcp-${IFACE}.pid"
+
+mkdir -p /tmp/wifi
+
+if [ -f "$PIDFILE" ]; then
+    OLD_PID=$(cat "$PIDFILE" 2>/dev/null || true)
+    if [ -n "$OLD_PID" ]; then
+        kill "$OLD_PID" 2>/dev/null || true
+    fi
+    rm -f "$PIDFILE"
+fi
+
+# -i IFACE: target interface
+# -s PROG : event handler (deconfig/bound/renew)
+# -p FILE : pidfile
+# -t 5    : up to 5 DISCOVER packets
+# -T 2    : 2s between packets
+# -n      : exit if lease not obtained
+# -q      : exit immediately after obtaining lease
+# -f      : run in foreground so popen("dhcpcd wlan0") waits for IP + gateway
+exec /system/bin/toybox dhcp \
+    -i "$IFACE" \
+    -s /system/bin/dhcp-script.sh \
+    -p "$PIDFILE" \
+    -t 5 \
+    -T 2 \
+    -n \
+    -q \
+    -f

@@ -36,6 +36,12 @@ for required_file in \
     "recovery/root/init.recovery.usb.rc" \
     "recovery/root/system/bin/clear-bcb.sh" \
     "recovery/root/system/bin/override-spl.sh" \
+    "recovery/root/system/bin/start-wifi.sh" \
+    "recovery/root/system/bin/dhcpcd" \
+    "recovery/root/system/bin/dhcp-script.sh" \
+    "recovery/root/system/etc/init/wpa_supplicant.rc" \
+    "set_default_gw/Android.bp" \
+    "set_default_gw/set_default_gw.c" \
     "recovery/root/system/etc/vintf/manifest.xml" \
     "recovery/root/system/etc/vintf/manifest/android.hardware.security.keymint-service-qti.xml" \
     "recovery/root/system/etc/twrp.flags" \
@@ -84,6 +90,16 @@ for required_file in \
 done
 [ -x "$TARGET_DIR/recovery/root/system/bin/clear-bcb.sh" ] || { echo "ERROR: clear-bcb.sh is not executable!" >&2; exit 1; }
 [ -x "$TARGET_DIR/recovery/root/system/bin/override-spl.sh" ] || { echo "ERROR: override-spl.sh is not executable!" >&2; exit 1; }
+[ -x "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" ] || { echo "ERROR: start-wifi.sh is not executable!" >&2; exit 1; }
+[ -x "$TARGET_DIR/recovery/root/system/bin/dhcpcd" ] || { echo "ERROR: dhcpcd is not executable!" >&2; exit 1; }
+[ -x "$TARGET_DIR/recovery/root/system/bin/dhcp-script.sh" ] || { echo "ERROR: dhcp-script.sh is not executable!" >&2; exit 1; }
+sh -n "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh"
+sh -n "$TARGET_DIR/recovery/root/system/bin/dhcpcd"
+sh -n "$TARGET_DIR/recovery/root/system/bin/dhcp-script.sh"
+grep -q "/vendor/firmware/wlan/WCNSS_qcom_cfg.ini" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing /vendor/firmware/wlan/WCNSS_qcom_cfg.ini!" >&2; exit 1; }
+grep -q "/vendor/firmware/wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing kiwi_v2 WCNSS_qcom_cfg.ini!" >&2; exit 1; }
+grep -q "fs_ready" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing cnss fs_ready!" >&2; exit 1; }
+grep -q "service wpa_supplicant /system/bin/sh /system/bin/start-wifi.sh" "$TARGET_DIR/recovery/root/system/etc/init/wpa_supplicant.rc" || { echo "ERROR: wpa_supplicant.rc service line mismatch!" >&2; exit 1; }
 echo "✓ Core + Step C structure (clear-bcb.sh, override-spl.sh +0755, VINTF, 6 .rc) validated"
 
 validate_vintf_keymint_fragments() {
@@ -433,9 +449,13 @@ validate_usb_rc "$TARGET_DIR/recovery/root/init.recovery.usb.rc"
 validate_override_spl "$TARGET_DIR/recovery/root/system/bin/override-spl.sh"
 grep -q "/system/bin/override-spl.sh" "$TARGET_DIR/recovery/root/vendor/etc/init/override-spl.rc" || { echo "ERROR: override-spl.rc must execute /system/bin/override-spl.sh" >&2; exit 1; }
 validate_ueventd_vendor "$TARGET_DIR/recovery/root/vendor/etc/ueventd.rc"
+grep -qE "^\s*TW_INCLUDE_WIFI\s*:=\s*true\b" "$BC" || { echo "ERROR: TW_INCLUDE_WIFI := true missing in BoardConfig.mk" >&2; exit 1; }
 grep -qE "^\s*TARGET_RECOVERY_DEVICE_MODULES\s*\+=\s*sqlite3\b" "$BC" || { echo "ERROR: TARGET_RECOVERY_DEVICE_MODULES += sqlite3 missing in BoardConfig.mk" >&2; exit 1; }
 grep -qE "TW_RECOVERY_ADDITIONAL_RELINK_BINARY_FILES\s*\+=.*/sqlite3\b" "$BC" || { echo "ERROR: TW_RECOVERY_ADDITIONAL_RELINK_BINARY_FILES sqlite3 missing in BoardConfig.mk" >&2; exit 1; }
 grep -qE "^\s*PRODUCT_PACKAGES\s*\+=\s*sqlite3\b" "$TARGET_DIR/device.mk" || { echo "ERROR: PRODUCT_PACKAGES += sqlite3 missing in device.mk" >&2; exit 1; }
+grep -qw "wpa_supplicant_recovery" "$TARGET_DIR/device.mk" || { echo "ERROR: wpa_supplicant_recovery missing in device.mk" >&2; exit 1; }
+grep -qw "wpa_cli_recovery" "$TARGET_DIR/device.mk" || { echo "ERROR: wpa_cli_recovery missing in device.mk" >&2; exit 1; }
+grep -qw "set_default_gw" "$TARGET_DIR/device.mk" || { echo "ERROR: set_default_gw missing in device.mk" >&2; exit 1; }
 if grep -q "android.hardware.fastboot@1.1-impl-mock" "$TARGET_DIR/device.mk"; then
     echo "ERROR: unused android.hardware.fastboot@1.1-impl-mock should be removed from device.mk!" >&2
     exit 1
@@ -598,8 +618,15 @@ if [ -n "$RAMDISK_ROOT" ]; then
     grep -qE "^\s*ro\.fastbootd\.available\s*=\s*true\b" "$PROP_DEF" || { echo "ERROR: ro.fastbootd.available=true missing in $PROP_DEF!" >&2; exit 1; }
     [ -x "$RAMDISK_ROOT/system/bin/sqlite3" ] || { echo "ERROR: system/bin/sqlite3 missing or not executable in ramdisk!" >&2; exit 1; }
     [ -x "$RAMDISK_ROOT/system/bin/bash" ] || { echo "ERROR: system/bin/bash missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -x "$RAMDISK_ROOT/system/bin/wpa_supplicant" ] || { echo "ERROR: system/bin/wpa_supplicant missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -x "$RAMDISK_ROOT/system/bin/wpa_cli" ] || { echo "ERROR: system/bin/wpa_cli missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -x "$RAMDISK_ROOT/system/bin/set_default_gw" ] || { echo "ERROR: system/bin/set_default_gw missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -x "$RAMDISK_ROOT/system/bin/start-wifi.sh" ] || { echo "ERROR: system/bin/start-wifi.sh missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -x "$RAMDISK_ROOT/system/bin/dhcpcd" ] || { echo "ERROR: system/bin/dhcpcd missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -x "$RAMDISK_ROOT/system/bin/dhcp-script.sh" ] || { echo "ERROR: system/bin/dhcp-script.sh missing or not executable in ramdisk!" >&2; exit 1; }
+    [ -f "$RAMDISK_ROOT/system/etc/init/wpa_supplicant.rc" ] || { echo "ERROR: system/etc/init/wpa_supplicant.rc missing in ramdisk!" >&2; exit 1; }
     [ ! -e "$RAMDISK_ROOT/system/lib64/hw/android.hardware.fastboot@1.1-impl-mock.so" ] || { echo "ERROR: unused android.hardware.fastboot@1.1-impl-mock.so still present in ramdisk!" >&2; exit 1; }
-    echo "✓ Post-build ramdisk verified (single keystore2.rc disabled/no critical, boot@1.2 service + VINTF, Step D/E2 twrp.flags/clear-bcb/usb.rc/override-spl/ueventd, ro.fastbootd.available=true, sqlite3, bash, no impl-mock)"
+    echo "✓ Post-build ramdisk verified (single keystore2.rc disabled/no critical, boot@1.2 service + VINTF, Step D/E2 twrp.flags/clear-bcb/usb.rc/override-spl/ueventd, ro.fastbootd.available=true, sqlite3, bash, Wi-Fi wpa_supplicant+wpa_cli+set_default_gw+dhcpcd, no impl-mock)"
 fi
 
 # 8. ELF DT_NEEDED closure check
@@ -668,6 +695,9 @@ if strict:
         os.path.join(root, "system/bin/fastbootd"),
         os.path.join(root, "system/bin/sqlite3"),
         os.path.join(root, "system/bin/bash"),
+        os.path.join(root, "system/bin/wpa_supplicant"),
+        os.path.join(root, "system/bin/wpa_cli"),
+        os.path.join(root, "system/bin/set_default_gw"),
     ])
 
 aosp_system_libs = {
