@@ -6,11 +6,15 @@
 
 ## Features
 - `/data` decryption (PIN / password).
-- Working touchscreen, vibration, MTP, ADB, VOOC charging info, and partition backups (including EFS).
+- Working touchscreen, vibration, MTP, USB ADB, VOOC charging info, and partition backups (including EFS).
+- **Wi-Fi (WCN7850 / `kiwi_v2`)** with on-demand driver & `cnss-daemon` bringup (temporary `vendor`/`vendor_dlkm` mounts are unmounted immediately), DHCP (`toybox dhcp` + `set_default_gw`), DNS, and connectivity checks (`ping`).
+- **Web Terminal** (`microhttpd` on port `80` and `ttyd` on port `7681`) and **Wireless ADB** (`adb connect <IP>:5555`, works alongside USB ADB / MTP) over Wi-Fi.
 - Working `fastbootd` with touch UI and USB switching *(note: `fastboot oem` commands are unsupported, same as stock)*.
 - **Flashlight** control with full 10–100% brightness adjustment.
 - **Modules Manager** for Magisk / KernelSU / APatch (enable/disable, delete, or disable all modules).
-- Built-in CLI utilities (`sqlite3`, `nano`, `lptools`, `zstd`, `magiskboot`, etc.).
+- **File Manager «Run with bash»** action for `.sh` scripts in the PTY terminal with `[exit N]` status reporting, plus fixed `/system/bin/bash` (`getcwd` and `eaccess`) and built-in CLI utilities (`sqlite3`, `nano`, `lptools`, `zstd`, `magiskboot`, etc.).
+
+> **Security note for Wi-Fi:** Recovery `ttyd` (`:7681`) and Wireless ADB (`:5555`) provide root access without authentication. Only enable Wi-Fi on trusted private networks or your own hotspot.
 
 ## Choosing an Image: Header v4 vs Standalone Header v2
 
