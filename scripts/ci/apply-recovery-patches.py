@@ -113,8 +113,8 @@ patch_file("bootable/recovery/twrp.cpp", [
     ),
     (
         "disable flashlight when gui2 exits",
-        "\tconst int gui2_result = gui2_start(&gui2_context_value);\n\tbacklight.stop();\n",
-        "\tconst int gui2_result = gui2_start(&gui2_context_value);\n\tbacklight.stop();\n\tTWFunc::DisableFlashlight();\n",
+        "\tbacklight.stop();\n\tif (gui2_result != 0) {\n",
+        "\tbacklight.stop();\n\tTWFunc::DisableFlashlight();\n\tif (gui2_result != 0) {\n",
     ),
 ])
 
