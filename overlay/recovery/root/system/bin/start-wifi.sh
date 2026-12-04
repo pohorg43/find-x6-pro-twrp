@@ -4,12 +4,15 @@
 # kiwi_v2 modules from vendor_dlkm, immediately unmounts vendor/vendor_dlkm, and
 # execs wpa_supplicant so init tracks/stops it cleanly via ctl.start/ctl.stop.
 
+umask 0022
+
 SCRIPTNAME="start-wifi.sh"
 WIFI_DIR="/tmp/wifi"
 MNT_VENDOR="/tmp/wifi_mnt_vendor"
 MNT_DLKM="/tmp/wifi_mnt_dlkm"
 SOCK_DIR="/tmp/recovery/sockets"
 WPA_CONF="$WIFI_DIR/wpa_supplicant.conf"
+WIFI_UID_GID="1010:1010"
 
 log() {
     echo "I:$SCRIPTNAME: $1" > /dev/kmsg 2>/dev/null || true
@@ -38,7 +41,13 @@ if [ -z "$SLOT" ]; then
     SLOT="_a"
 fi
 
-mkdir -p "$WIFI_DIR/lib64"
+# wpa_supplicant_recovery and wpa_cli_recovery drop UID/GID to wifi (1010).
+# Ensure /tmp, /tmp/wifi, and /tmp/recovery are traversable/writable as required.
+chmod 1777 /tmp 2>/dev/null || true
+mkdir -p "$WIFI_DIR/lib64" /tmp/recovery "$SOCK_DIR"
+chmod 0755 "$WIFI_DIR" "$WIFI_DIR/lib64" /tmp/recovery
+# Allow toybox ping (SOCK_DGRAM IPPROTO_ICMP) used by YARP "Test connection".
+echo "0 2147483647" > /proc/sys/net/ipv4/ping_group_range 2>/dev/null || true
 
 # 1. One-time copy of cnss-daemon + vendor-only libs + WCNSS_qcom_cfg.ini from vendor
 if [ ! -x "$WIFI_DIR/cnss-daemon" ] || \
@@ -61,25 +70,20 @@ if [ ! -x "$WIFI_DIR/cnss-daemon" ] || \
     chmod 0755 "$WIFI_DIR/cnss-daemon"
     cp -f "$MNT_VENDOR/lib64/libcld80211.so" "$WIFI_DIR/lib64/libcld80211.so"
     cp -f "$MNT_VENDOR/lib64/libperipheral_client.so" "$WIFI_DIR/lib64/libperipheral_client.so"
+    chmod 0644 "$WIFI_DIR/lib64/libcld80211.so" "$WIFI_DIR/lib64/libperipheral_client.so"
     cp -f "$MNT_VENDOR/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" "$WIFI_DIR/WCNSS_qcom_cfg.ini"
+    chmod 0644 "$WIFI_DIR/WCNSS_qcom_cfg.ini"
     unmount_dir "$MNT_VENDOR"
     log "Staged cnss-daemon, 2 vendor libs, and WCNSS_qcom_cfg.ini in $WIFI_DIR"
 fi
 
 # 2. Place WCNSS_qcom_cfg.ini in BOTH paths requested by ueventd and qca_cld3_kiwi_v2
 mkdir -p /vendor/firmware/wlan /vendor/firmware/wlan/qca_cld/kiwi_v2
+chmod 0755 /vendor/firmware/wlan /vendor/firmware/wlan/qca_cld /vendor/firmware/wlan/qca_cld/kiwi_v2
 cp -f "$WIFI_DIR/WCNSS_qcom_cfg.ini" /vendor/firmware/wlan/WCNSS_qcom_cfg.ini
 cp -f "$WIFI_DIR/WCNSS_qcom_cfg.ini" /vendor/firmware/wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini
+chmod 0644 /vendor/firmware/wlan/WCNSS_qcom_cfg.ini /vendor/firmware/wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini
 
-# 3. Start cnss-daemon in background if not already running
-if ! pidof cnss-daemon >/dev/null 2>&1; then
-    LD_LIBRARY_PATH="$WIFI_DIR/lib64:/vendor/lib64:/system/lib64" \
-        "$WIFI_DIR/cnss-daemon" -n -l >>"$WIFI_DIR/cnss-daemon.log" 2>&1 &
-    log "Started cnss-daemon"
-    sleep 1
-fi
-
-# 4. Load missing WCN7850 / kiwi_v2 kernel modules from vendor_dlkm, then unmount immediately
 mod_loaded() {
     MOD_NAME=$(echo "$1" | sed 's/\.ko$//; s/-/_/g')
     grep -q "^${MOD_NAME} " /proc/modules 2>/dev/null
@@ -96,7 +100,19 @@ insmod_if_needed() {
     fi
 }
 
-if ! mod_loaded "qca_cld3_kiwi_v2.ko"; then
+start_cnss_daemon() {
+    if ! pidof cnss-daemon >/dev/null 2>&1; then
+        LD_LIBRARY_PATH="$WIFI_DIR/lib64:/vendor/lib64:/system/lib64" \
+            "$WIFI_DIR/cnss-daemon" -n -l >>"$WIFI_DIR/cnss-daemon.log" 2>&1 &
+        log "Started cnss-daemon"
+        sleep 0.2
+    fi
+}
+
+# 3. Load missing WCN7850 / kiwi_v2 kernel modules from vendor_dlkm, start cnss-daemon
+#    after cnss2 is loaded, trigger fs_ready, load kiwi_v2, then immediately unmount vendor_dlkm.
+#    Note: qca_cld3_kiwi_v2.ko registers itself in /proc/modules as "kiwi_v2".
+if ! grep -q "^kiwi_v2 " /proc/modules 2>/dev/null; then
     DLKM_BLK="/dev/block/mapper/vendor_dlkm${SLOT}"
     if [ ! -e "$DLKM_BLK" ]; then
         log "ERROR: $DLKM_BLK not found"
@@ -114,6 +130,7 @@ if ! mod_loaded "qca_cld3_kiwi_v2.ko"; then
     for m in \
         pci-msm-drv.ko \
         mhi.ko \
+        qrtr-mhi.ko \
         qcom_va_minidump.ko \
         cfg80211.ko \
         cnss_utils.ko \
@@ -125,6 +142,8 @@ if ! mod_loaded "qca_cld3_kiwi_v2.ko"; then
         insmod_if_needed "$MOD_DIR" "$m"
     done
 
+    start_cnss_daemon
+
     for FS_READY in \
         /sys/devices/platform/soc/b0000000.qcom,cnss-qca-converged/fs_ready \
         /sys/kernel/cnss/fs_ready; do
@@ -134,13 +153,17 @@ if ! mod_loaded "qca_cld3_kiwi_v2.ko"; then
         fi
     done
 
-    sleep 2
-    insmod_if_needed "$MOD_DIR" "qca_cld3_kiwi_v2.ko"
+    sleep 1
+    if [ -f "$MOD_DIR/qca_cld3_kiwi_v2.ko" ]; then
+        insmod "$MOD_DIR/qca_cld3_kiwi_v2.ko" 2>/dev/null || log "WARN: insmod qca_cld3_kiwi_v2.ko failed"
+    fi
     unmount_dir "$MNT_DLKM"
-    log "Loaded qca_cld3_kiwi_v2.ko and unmounted vendor_dlkm"
+    log "Loaded kiwi_v2 and unmounted vendor_dlkm"
+else
+    start_cnss_daemon
 fi
 
-# 5. Bring up /dev/wlan if needed and wait up to 20s for wlan0
+# 4. Bring up /dev/wlan if needed and wait up to 20s for wlan0
 if [ ! -d /sys/class/net/wlan0 ]; then
     if [ ! -c /dev/wlan ]; then
         WLAN_MAJ=$(awk '$2 == "wlan" { print $1; exit }' /proc/devices 2>/dev/null || true)
@@ -154,10 +177,10 @@ if [ ! -d /sys/class/net/wlan0 ]; then
         log "Wrote ENABLE to /dev/wlan"
     fi
     i=0
-    while [ "$i" -lt 40 ]; do
+    while [ "$i" -lt 100 ]; do
         [ -d /sys/class/net/wlan0 ] && break
         i=$((i + 1))
-        sleep 0.5
+        sleep 0.2
     done
 fi
 
@@ -166,20 +189,25 @@ if [ ! -d /sys/class/net/wlan0 ]; then
     exit 1
 fi
 
-# 6. Write ON to /dev/wlan to prevent hdd_psoc_idle_timeout_callback EBUSY, then bring wlan0 up
+# 5. Write ON to /dev/wlan to prevent hdd_psoc_idle_timeout_callback EBUSY, then bring wlan0 up
 if [ -e /dev/wlan ]; then
     printf 'ON' > /dev/wlan 2>/dev/null || true
 fi
 ifconfig wlan0 up 2>/dev/null || true
 log "wlan0 is up"
 
-# 7. Prepare wpa_supplicant socket dir & config, then exec wpa_supplicant
+# 6. Prepare wpa_supplicant socket dir & config owned by wifi (1010:1010), then exec wpa_supplicant
 mkdir -p "$SOCK_DIR"
-chmod 0770 "$SOCK_DIR"
+rm -f "$SOCK_DIR/wlan0"
+chown "$WIFI_UID_GID" "$SOCK_DIR" 2>/dev/null || true
+chmod 0775 "$SOCK_DIR"
+
 cat > "$WPA_CONF" <<'EOF'
 ctrl_interface=/tmp/recovery/sockets
 update_config=1
 EOF
+chown "$WIFI_UID_GID" "$WPA_CONF" 2>/dev/null || true
+chmod 0664 "$WPA_CONF"
 
 # Unmounts are complete; disarm trap before exec
 cleanup

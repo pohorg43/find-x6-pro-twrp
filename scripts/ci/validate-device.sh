@@ -99,7 +99,12 @@ sh -n "$TARGET_DIR/recovery/root/system/bin/dhcp-script.sh"
 grep -q "/vendor/firmware/wlan/WCNSS_qcom_cfg.ini" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing /vendor/firmware/wlan/WCNSS_qcom_cfg.ini!" >&2; exit 1; }
 grep -q "/vendor/firmware/wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing kiwi_v2 WCNSS_qcom_cfg.ini!" >&2; exit 1; }
 grep -q "fs_ready" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing cnss fs_ready!" >&2; exit 1; }
+grep -q "umask 0022" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing umask 0022!" >&2; exit 1; }
+grep -q "1010:1010" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing wifi 1010:1010 ownership!" >&2; exit 1; }
+grep -q '\^kiwi_v2 ' "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh must check ^kiwi_v2 in /proc/modules!" >&2; exit 1; }
+grep -q "ping_group_range" "$TARGET_DIR/recovery/root/system/bin/start-wifi.sh" || { echo "ERROR: start-wifi.sh missing ping_group_range!" >&2; exit 1; }
 grep -q "service wpa_supplicant /system/bin/sh /system/bin/start-wifi.sh" "$TARGET_DIR/recovery/root/system/etc/init/wpa_supplicant.rc" || { echo "ERROR: wpa_supplicant.rc service line mismatch!" >&2; exit 1; }
+grep -q "ping_group_range" "$TARGET_DIR/recovery/root/system/etc/init/wpa_supplicant.rc" || { echo "ERROR: wpa_supplicant.rc missing ping_group_range!" >&2; exit 1; }
 echo "✓ Core + Step C structure (clear-bcb.sh, override-spl.sh +0755, VINTF, 6 .rc) validated"
 
 validate_vintf_keymint_fragments() {
@@ -518,6 +523,11 @@ required_in_patcher = [
     ("run exit status print", "printf '[exit %d]"),
     ("bash getcwd fix", "external/bash/builtins/common.c"),
     ("bash getcwd PATH_MAX", "the_current_working_directory = getcwd (0, PATH_MAX);"),
+    ("bash eaccess fix", "external/bash/lib/sh/eaccess.c"),
+    ("bash eaccess EINVAL fallback", "errno == EINVAL || errno == ENOSYS"),
+    ("gui2 wifi auto-scan on enable", "svc_running && wifi_running_job == wifi_job::NONE && wifi->start_scan()"),
+    ("wifi backend wait_for_supplicant_socket", "bootable/recovery/gui2/backend/twrp_wifi_backend.cpp"),
+    ("wifi backend socket helper", "wait_for_supplicant_socket(25000)"),
 ]
 for label, needle in required_in_patcher:
     if needle not in src:

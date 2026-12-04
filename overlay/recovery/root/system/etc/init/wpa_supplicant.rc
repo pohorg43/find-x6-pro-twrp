@@ -1,3 +1,7 @@
+on boot
+    # Allow toybox ping (SOCK_DGRAM IPPROTO_ICMP) in recovery
+    write /proc/sys/net/ipv4/ping_group_range "0 2147483647"
+
 service wpa_supplicant /system/bin/sh /system/bin/start-wifi.sh
     user root
     group root

@@ -1383,6 +1383,23 @@ patch_file("bootable/recovery/gui2/gui2.cpp", [
         """),
     ),
     (
+        "auto-start Wi-Fi scan when WLAN service transitions to running",
+        "    if (page_router.current() == page_kind::WIFI && wifi->service_running() != wifi_seen_service)\n"
+        "      wifi_refresh_page();\n",
+        dedent("""\
+            if (page_router.current() == page_kind::WIFI) {
+              const bool svc_running = wifi->service_running();
+              if (svc_running != wifi_seen_service) {
+                if (svc_running && wifi_running_job == wifi_job::NONE && wifi->start_scan()) {
+                  wifi_start(wifi_job::SCAN, true);
+                } else {
+                  wifi_refresh_page();
+                }
+              }
+            }
+        """),
+    ),
+    (
         "disable flashlight on gui2 shutdown",
         "  if (background != nullptr) background->stop();\n",
         "  if (background != nullptr) background->stop();\n  if (tools != nullptr) tools->disable_flashlight();\n",
@@ -1437,5 +1454,96 @@ patch_file("external/bash/builtins/common.c", [
         "# endif\n"
         "#endif\n",
         "      the_current_working_directory = getcwd (0, PATH_MAX);\n",
+    ),
+])
+
+# 7b. Fix bionic faccessat(..., AT_EACCESS) EINVAL in external/bash (breaks [ -r/-w/-x ])
+patch_file("external/bash/lib/sh/eaccess.c", [
+    (
+        "fallback on EINVAL/ENOSYS from bionic faccessat AT_EACCESS",
+        "#  if defined (HAVE_FACCESSAT) && defined (AT_EACCESS)\n"
+        "  ret = faccessat (AT_FDCWD, path, mode, AT_EACCESS);\n"
+        "#  else\t\t/* HAVE_EACCESS */\t/* FreeBSD */\n",
+        "#  if defined (HAVE_FACCESSAT) && defined (AT_EACCESS)\n"
+        "  ret = faccessat (AT_FDCWD, path, mode, AT_EACCESS);\n"
+        "  if (ret == -1 && (errno == EINVAL || errno == ENOSYS))\n"
+        "    ret = (current_user.uid == current_user.euid && current_user.gid == current_user.egid)\n"
+        "              ? access (path, mode)\n"
+        "              : sh_stataccess (path, mode);\n"
+        "#  else\t\t/* HAVE_EACCESS */\t/* FreeBSD */\n",
+    ),
+])
+
+# 8. Wait up to 25s for wpa_supplicant control socket on cold WCN7850/kiwi_v2 driver bringup
+patch_file("bootable/recovery/gui2/backend/twrp_wifi_backend.cpp", [
+    (
+        "add wait_for_supplicant_socket helper",
+        "std::string wpa(const std::string& arguments) {\n"
+        "  return run(std::string(\"wpa_cli -i\") + kInterface + \" -p\" + kControlDir + \" \" + arguments);\n"
+        "}\n",
+        dedent("""\
+        std::string wpa(const std::string& arguments) {
+          return run(std::string("wpa_cli -i") + kInterface + " -p" + kControlDir + " " + arguments);
+        }
+
+        bool wait_for_supplicant_socket(int timeout_ms) {
+          const std::string sock = std::string(kControlDir) + "/" + kInterface;
+          constexpr int kStepMs = 250;
+          for (int elapsed = 0; elapsed <= timeout_ms; elapsed += kStepMs) {
+            if (access(sock.c_str(), F_OK) == 0) return true;
+            if (android::base::GetProperty(std::string("init.svc.") + kService, "") != "running")
+              return false;
+            usleep(kStepMs * 1000);
+          }
+          return access(sock.c_str(), F_OK) == 0;
+        }
+        """),
+    ),
+    (
+        "wait for supplicant socket and retry scan in run_scan",
+        "void twrp_wifi_backend::run_scan() {\n"
+        "  note(\"Scanning for networks...\\n\");\n\n"
+        "  const std::string reply = wpa(\"scan\");\n",
+        dedent("""\
+        void twrp_wifi_backend::run_scan() {
+          note("Scanning for networks...\\n");
+          const std::string sock = std::string(kControlDir) + "/" + kInterface;
+          if (access(sock.c_str(), F_OK) != 0 && service_running()) {
+            note("Waiting for WLAN driver and supplicant...\\n");
+            if (!wait_for_supplicant_socket(25000)) {
+              note("WLAN supplicant did not start in time\\n");
+              finish(false);
+              return;
+            }
+            note("WLAN supplicant ready\\n");
+          }
+
+          std::string reply;
+          for (int attempt = 0; attempt < 4; ++attempt) {
+            reply = wpa("scan");
+            if (reply.find("OK") != std::string::npos || reply.find("FAIL-BUSY") != std::string::npos)
+              break;
+            usleep(500 * 1000);
+          }
+        """),
+    ),
+    (
+        "wait for supplicant socket in run_status",
+        "void twrp_wifi_backend::run_status() {\n"
+        "  note(\"=== WLAN status ===\\n\");\n"
+        "  note(\"Interface: %s\\n\", kInterface);\n\n"
+        "  const std::string status = wpa(\"status\");\n",
+        dedent("""\
+        void twrp_wifi_backend::run_status() {
+          note("=== WLAN status ===\\n");
+          note("Interface: %s\\n", kInterface);
+          const std::string sock = std::string(kControlDir) + "/" + kInterface;
+          if (access(sock.c_str(), F_OK) != 0 && service_running()) {
+            note("Waiting for WLAN driver and supplicant...\\n");
+            wait_for_supplicant_socket(25000);
+          }
+
+          const std::string status = wpa("status");
+        """),
     ),
 ])
